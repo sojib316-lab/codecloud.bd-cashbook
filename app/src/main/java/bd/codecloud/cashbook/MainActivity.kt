@@ -1,6 +1,10 @@
 package bd.codecloud.cashbook
 
 import android.net.Uri
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -54,6 +58,7 @@ sealed class Screen {
     data class Edit(val book: Book, val entry: Entry?, val isIn: Boolean) : Screen()
     data class Reports(val book: Book) : Screen()
     object Settings : Screen()
+    object Auth : Screen()
 }
 
 class MainActivity : ComponentActivity() {
@@ -95,7 +100,19 @@ fun App() {
 
     LaunchedEffect(Unit) {
         delay(2400)
-        if (screen == Screen.Splash) screen = Screen.Books
+        if (screen == Screen.Splash) screen = if (Sync.isLoggedIn(ctx)) Screen.Books else Screen.Auth
+        if (Sync.isLoggedIn(ctx)) try { Sync.sync(ctx, dao) } catch (e: Exception) { /* offline: local data only */ }
+    }
+    // Sync automatically when internet reconnects (offline-first)
+    DisposableEffect(Unit) {
+        val cm = ctx.getSystemService(ConnectivityManager::class.java)
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                if (Sync.isLoggedIn(ctx)) scope.launch { try { Sync.sync(ctx, dao) } catch (e: Exception) {} }
+            }
+        }
+        try { cm?.registerNetworkCallback(NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(), cb) } catch (e: Exception) {}
+        onDispose { try { cm?.unregisterNetworkCallback(cb) } catch (e: Exception) {} }
     }
     // Ensure at least one book (sequential, guarded)
     val books by dao.books().collectAsState(initial = emptyList())
@@ -113,6 +130,7 @@ fun App() {
             is Screen.Reports -> screen = Screen.Detail(s.book)
             is Screen.Settings -> screen = Screen.Books
             is Screen.Splash -> {}
+            is Screen.Auth -> exitAsk = true
         }
     }
     if (exitAsk) AlertDialog(onDismissRequest = { exitAsk = false },
@@ -153,7 +171,12 @@ fun App() {
                         }
                     })
                 is Screen.Reports -> ReportsScreen(s.book, dao) { screen = Screen.Detail(s.book) }
-                is Screen.Settings -> SettingsScreen(dao, books, busy, setBusy = { busy = it }, toast = { toast = it }) { screen = Screen.Books }
+                is Screen.Settings -> SettingsScreen(dao, books, busy, setBusy = { busy = it }, toast = { toast = it },
+                    onLogout = { scope.launch { Sync.logout(ctx); screen = Screen.Auth } }) { screen = Screen.Books }
+                is Screen.Auth -> AuthScreen(busy, setBusy = { busy = it }, toast = { toast = it }) {
+                    screen = Screen.Books
+                    scope.launch { try { toast = Sync.sync(ctx, dao) } catch (e: Exception) {} }
+                }
             }
         }
         toast?.let { msg ->
@@ -479,10 +502,9 @@ fun ReportsScreen(book: Book, dao: CashDao, onBack: () -> Unit) {
 }
 
 @Composable
-fun SettingsScreen(dao: CashDao, books: List<Book>, busy: Boolean, setBusy: (Boolean) -> Unit, toast: (String) -> Unit, onBack: () -> Unit) {
+fun SettingsScreen(dao: CashDao, books: List<Book>, busy: Boolean, setBusy: (Boolean) -> Unit, toast: (String) -> Unit, onLogout: () -> Unit, onBack: () -> Unit) {
     val ctx = LocalContext.current; val scope = rememberCoroutineScope()
     var base by remember { mutableStateOf(Sync.base(ctx)) }
-    var token by remember { mutableStateOf(Sync.token(ctx)) }
     var importBook by remember { mutableStateOf<Book?>(null) }
     var exportBook by remember { mutableStateOf<Book?>(null) }
 
@@ -516,19 +538,21 @@ fun SettingsScreen(dao: CashDao, books: List<Book>, busy: Boolean, setBusy: (Boo
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         Header("সেটিংস", "ONLINE SYNC · BACKUP", onBack)
+        Text("অ্যাকাউন্ট", Modifier.padding(horizontal = 16.dp), fontWeight = FontWeight.ExtraBold, color = Gold)
+        Text("${Sync.name(ctx)} · ${Sync.email(ctx)}", Modifier.padding(horizontal = 16.dp, vertical = 4.dp), color = Color.White.copy(alpha = .85f))
+        Text("অফলাইনে ব্যবহার চলবে, অনলাইন হলেই ডাটা সিঙ্ক হবে", Modifier.padding(horizontal = 16.dp), fontSize = 12.sp, color = Color.White.copy(alpha = .65f))
+        Spacer(Modifier.height(14.dp))
         Text("অনলাইন সিঙ্ক (নিজের সার্ভার)", Modifier.padding(horizontal = 16.dp), fontWeight = FontWeight.ExtraBold, color = Gold)
         Spacer(Modifier.height(10.dp))
         OutlinedTextField(base, { base = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp), label = { Text("সার্ভার ঠিকানা") }, singleLine = true, shape = RoundedCornerShape(14.dp))
         Spacer(Modifier.height(10.dp))
-        OutlinedTextField(token, { token = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp), label = { Text("সিঙ্ক টোকেন") },
-            singleLine = true, shape = RoundedCornerShape(14.dp), visualTransformation = PasswordVisualTransformation())
         Spacer(Modifier.height(12.dp))
         Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedButton(onClick = {
-                if (!busy) scope.launch { setBusy(true); try { Sync.save(ctx, base, token); toast(Sync.ping(ctx)) } catch (e: Exception) { toast("সংযোগ ব্যর্থ: ${e.message}") } finally { setBusy(false) } }
+                if (!busy) scope.launch { setBusy(true); try { Sync.saveBase(ctx, base); toast(Sync.ping(ctx)) } catch (e: Exception) { toast("সংযোগ ব্যর্থ: ${e.message}") } finally { setBusy(false) } }
             }, Modifier.weight(1f).height(52.dp), shape = RoundedCornerShape(13.dp)) { Text("সংযোগ পরীক্ষা", color = Color.White) }
             Button(onClick = {
-                if (!busy) scope.launch { setBusy(true); try { Sync.save(ctx, base, token); toast(Sync.sync(ctx, dao)) } catch (e: Exception) { toast("সিঙ্ক ব্যর্থ: ${e.message}") } finally { setBusy(false) } }
+                if (!busy) scope.launch { setBusy(true); try { Sync.saveBase(ctx, base); toast(Sync.sync(ctx, dao)) } catch (e: Exception) { toast("সিঙ্ক ব্যর্থ: ${e.message}") } finally { setBusy(false) } }
             }, Modifier.weight(1f).height(52.dp), colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Navy), shape = RoundedCornerShape(13.dp)) {
                 if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = Navy) else Text("এখন সিঙ্ক করুন", fontWeight = FontWeight.ExtraBold)
             }
@@ -544,7 +568,79 @@ fun SettingsScreen(dao: CashDao, books: List<Book>, busy: Boolean, setBusy: (Boo
                 TextButton(onClick = { exportBook = b; exportLauncher.launch("${b.name.replace(" ", "_")}_CashBook.csv") }) { Text("এক্সপোর্ট", color = Gold) }
             }
         }
+        Spacer(Modifier.height(20.dp))
+        OutlinedButton(onClick = onLogout, Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(52.dp), shape = RoundedCornerShape(13.dp)) {
+            Text("লগআউট", color = Red, fontWeight = FontWeight.ExtraBold)
+        }
         Spacer(Modifier.height(16.dp))
+        Footer()
+    }
+}
+
+@Composable
+fun AuthScreen(busy: Boolean, setBusy: (Boolean) -> Unit, toast: (String) -> Unit, onDone: () -> Unit) {
+    val ctx = LocalContext.current; val scope = rememberCoroutineScope()
+    var mode by remember { mutableStateOf("login") } // login | register | verify
+    var base by remember { mutableStateOf(Sync.base(ctx)) }
+    var name by remember { mutableStateOf("") }
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var code by remember { mutableStateOf("") }
+    fun run(block: suspend () -> String, after: () -> Unit = {}) {
+        if (busy) return
+        scope.launch { setBusy(true); try { Sync.saveBase(ctx, base); toast(block()); after() }
+            catch (e: Exception) { toast(e.message ?: "ব্যর্থ হয়েছে") } finally { setBusy(false) } }
+    }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Spacer(Modifier.height(36.dp)); GoldRing(92); Spacer(Modifier.height(16.dp))
+        Text("CodeCloud.BD Cashbook", fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+        Text(when (mode) { "register" -> "নতুন অ্যাকাউন্ট তৈরি করুন"; "verify" -> "ইমেইল ভেরিফাই করুন"; else -> "লগিন করুন" },
+            color = Gold, fontSize = 13.sp, letterSpacing = 2.sp)
+        Spacer(Modifier.height(22.dp))
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Glass)
+            .border(1.dp, Gold.copy(alpha = .45f), RoundedCornerShape(18.dp)).padding(18.dp)) {
+            if (mode == "register") {
+                OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("নাম") }, singleLine = true, shape = RoundedCornerShape(13.dp))
+                Spacer(Modifier.height(12.dp))
+            }
+            OutlinedTextField(email, { email = it }, Modifier.fillMaxWidth(), label = { Text("ইমেইল") }, singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), shape = RoundedCornerShape(13.dp))
+            Spacer(Modifier.height(12.dp))
+            if (mode == "verify") {
+                OutlinedTextField(code, { code = it.filter { c -> c.isDigit() }.take(6) }, Modifier.fillMaxWidth(),
+                    label = { Text("ইমেইলে পাঠানো ৬ সংখ্যার কোড") }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), shape = RoundedCornerShape(13.dp))
+            } else {
+                OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth(), label = { Text("পাসওয়ার্ড") }, singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), shape = RoundedCornerShape(13.dp))
+            }
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(base, { base = it }, Modifier.fillMaxWidth(), label = { Text("সার্ভার ঠিকানা") }, singleLine = true, shape = RoundedCornerShape(13.dp))
+            Spacer(Modifier.height(16.dp))
+            Button(onClick = {
+                when (mode) {
+                    "register" -> run({ Sync.register(ctx, name.trim(), email, password) }) { mode = "verify" }
+                    "verify" -> run({ Sync.verify(ctx, email, code) }) { mode = "login" }
+                    else -> run({ Sync.login(ctx, email, password) }) { onDone() }
+                }
+            }, Modifier.fillMaxWidth().height(54.dp), enabled = !busy,
+                colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Navy), shape = RoundedCornerShape(13.dp)) {
+                if (busy) CircularProgressIndicator(Modifier.size(22.dp), color = Navy)
+                else Text(when (mode) { "register" -> "অ্যাকাউন্ট তৈরি করুন"; "verify" -> "ভেরিফাই করুন"; else -> "লগিন" },
+                    fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                TextButton(onClick = { mode = if (mode == "login") "register" else "login" }) {
+                    Text(if (mode == "login") "নতুন অ্যাকাউন্ট" else "লগিনে ফিরুন", color = Gold)
+                }
+                if (mode == "verify") TextButton(onClick = { run({ Sync.resend(ctx, email) }) }) { Text("কোড আবার পাঠান", color = Gold) }
+                if (mode == "login") TextButton(onClick = { mode = "verify" }) { Text("কোড দিতে হবে?", color = Gold) }
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        Text("প্রথম সেটআপে ইন্টারনেট লাগবে, পরে অফলাইনেও চলবে", fontSize = 12.sp, color = Color.White.copy(alpha = .65f))
         Footer()
     }
 }

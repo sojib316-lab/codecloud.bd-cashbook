@@ -6,5 +6,7 @@ return [
     'db_name' => 'your_database',
     'db_user' => 'your_db_user',
     'db_pass' => 'your_db_password',
-    'token_hash' => 'sha256-hash-of-your-token',
+    'token_hash' => 'sha256-hash-of-your-token', // legacy single-token (optional)
+    'mail_from' => 'no-reply@your-domain.example',
+    'app_name' => 'CodeCloud.BD Cashbook',
 ];

@@ -29,3 +29,10 @@ Sync is last-write-wins by `updated_at` with tombstones for deletes. Keep your t
 anyone with it can read/write your cashbook.
 
 Made With Love By: Sojib Khan
+
+## Accounts
+Register with email + password, verify the 6-digit code sent by email, then log in.
+First setup needs internet; afterwards the app works fully offline (Room) and
+syncs automatically when the connection returns. Each account's books/entries
+are isolated server-side by user. Existing installs: run
+`server/migration-accounts.sql` once, set `mail_from` in the config, deploy new `api.php`.
