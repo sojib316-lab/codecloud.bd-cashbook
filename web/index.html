@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="bn"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CodeCloud.BD Cashbook</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,sans-serif;color:#fff;min-height:100vh;
+background:radial-gradient(900px 500px at 50% -100px,#31497a,#0b1220 65%)}
+.wrap{max-width:760px;margin:auto;padding:18px}
+h1{margin:0;font-size:24px}.gold{color:#d4af37}.sub{font-size:11px;letter-spacing:3px;color:#d4af37}
+.card{background:linear-gradient(145deg,rgba(255,255,255,.12),rgba(255,255,255,.04));border:1px solid rgba(212,175,55,.45);border-radius:18px;padding:18px;margin:14px 0}
+.bal{font-size:38px;font-weight:900}.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+button{border:0;border-radius:13px;padding:13px 18px;font-weight:800;cursor:pointer;font-size:15px}
+.in{background:linear-gradient(135deg,#27c46b,#128a43);color:#fff;flex:1}.out{background:linear-gradient(135deg,#e5484d,#b4232a);color:#fff;flex:1}
+.goldbtn{background:#d4af37;color:#0b1220}.ghost{background:rgba(255,255,255,.08);color:#fff;border:1px solid rgba(255,255,255,.25)}
+input,select{width:100%;padding:13px;border-radius:13px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.07);color:#fff;font-size:15px;margin:6px 0}
+select option{color:#111}.entry{display:flex;gap:12px;align-items:center;background:rgba(255,255,255,.07);border-radius:14px;padding:13px;margin:8px 0;cursor:pointer}
+.plus{color:#7ee2a8;font-weight:900}.minus{color:#ff9a9a;font-weight:900}.muted{opacity:.65;font-size:12px}
+footer{text-align:center;opacity:.6;font-size:12px;padding:18px}dialog{background:#101b31;color:#fff;border:1px solid rgba(212,175,55,.5);border-radius:18px;max-width:420px;width:92%}
+.ring{width:54px;height:54px;border-radius:50%;padding:3px;background:conic-gradient(#d4af37,#fff6d5,#8a6d1f,#d4af37)}
+.ring div{width:100%;height:100%;border-radius:50%;background:#101b31;display:flex;align-items:center;justify-content:center;color:#d4af37;font-size:24px;font-weight:900}
+</style></head><body><div class="wrap">
+<div class="row" style="justify-content:space-between"><div><div class="sub">PREMIUM CASHBOOK</div><h1>CodeCloud.BD <span class="gold">Cashbook</span></h1></div><div class="ring"><div>৳</div></div></div>
+
+<div id="login" class="card"><b>সিঙ্ক টোকেন দিয়ে ঢুকুন</b>
+<input id="token" type="password" placeholder="টোকেন"><button class="goldbtn" style="width:100%" onclick="login()">ঢুকুন ও সিঙ্ক করুন</button>
+<p class="muted" id="loginmsg"></p></div>
+
+<div id="main" style="display:none">
+<div class="row"><select id="bookSel" style="flex:1" onchange="render()"></select>
+<button class="ghost" onclick="addBook()">+ বই</button><button class="ghost" onclick="syncNow()">⟳ সিঙ্ক</button></div>
+<div class="card"><div class="row" style="justify-content:space-between"><span id="bookName"></span><span class="gold">● LIVE BALANCE</span></div>
+<div class="bal" id="bal">৳ 0</div>
+<div class="row" style="justify-content:space-between"><span class="plus" id="tin"></span><span class="minus" id="tout"></span></div></div>
+<input id="q" placeholder="খুঁজুন — মন্তব্য, ক্যাটাগরি, টাকা…" oninput="render()">
+<div id="list"></div>
+<div class="row" style="margin-top:14px"><button class="in" onclick="openEdit(null,true)">+ Cash In</button>
+<button class="out" onclick="openEdit(null,false)">− Cash Out</button></div>
+<div class="row" style="margin-top:10px">
+<label class="ghost" style="padding:12px 16px;border-radius:13px;cursor:pointer;font-weight:800">CSV রিস্টোর<input type="file" accept=".csv,text/csv" hidden onchange="importCsv(this)"></label>
+<button class="ghost" onclick="exportCsv()">CSV এক্সপোর্ট</button>
+<button class="ghost" onclick="logout()">লগআউট</button></div>
+<p class="muted" id="msg"></p></div>
+<footer>Made With Love By: Sojib Khan</footer></div>
+
+<dialog id="dlg"><h3 id="dlgTitle"></h3>
+<input id="fAmount" type="number" step="any" placeholder="টাকার পরিমাণ *">
+<input id="fRemark" placeholder="মন্তব্য (Remark)"><input id="fCat" placeholder="ক্যাটাগরি">
+<input id="fContact" placeholder="যোগাযোগ (Customer/Supplier)">
+<select id="fMode"><option>Cash</option><option>Online</option><option>bKash</option><option>Nagad</option><option>Bank</option></select>
+<input id="fDate" type="datetime-local">
+<div class="row"><button class="goldbtn" style="flex:1" onclick="saveEntry()">সেভ করুন</button>
+<button class="ghost" id="delBtn" onclick="deleteEntry()">ডিলিট</button>
+<button class="ghost" onclick="dlg.close()">বাতিল</button></div></dialog>
+
+<script>
+let books=[],entries=[],editing=null,editIsIn=true;
+const $=id=>document.getElementById(id), dlg=$('dlg');
+const fmt=v=>Number(v).toLocaleString('en-US',{maximumFractionDigits:2});
+const uuid=()=>crypto.randomUUID?crypto.randomUUID():'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,c=>{const r=Math.random()*16|0;return(c=='x'?r:(r&0x3|0x8)).toString(16)});
+function esc(s){const d=document.createElement('div');d.textContent=s??'';return d.innerHTML}
+async function api(action,body){const r=await fetch('api.php?action='+action,{method:body?'POST':'GET',
+ headers:{'Authorization':'Bearer '+localStorage.getItem('cb_token'),'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
+ const j=await r.json();if(!r.ok||!j.ok)throw new Error(j.error||('HTTP '+r.status));return j}
+async function login(){localStorage.setItem('cb_token',$('token').value.trim());
+ try{await syncNow();$('login').style.display='none';$('main').style.display='block'}catch(e){$('loginmsg').textContent='ব্যর্থ: '+e.message}}
+function logout(){localStorage.removeItem('cb_token');location.reload()}
+async function syncNow(){const j=await api('sync',{books,entries});books=j.books;entries=j.entries;
+ const sel=$('bookSel'),cur=sel.value;
+ sel.innerHTML=books.filter(b=>!b.deleted).map(b=>`<option value="${esc(b.uuid)}">${esc(b.name)}</option>`).join('');
+ if(cur)sel.value=cur;render();$('msg').textContent='সিঙ্ক হয়েছে ✓ '+new Date().toLocaleTimeString()}
+function curBook(){return books.find(b=>b.uuid===$('bookSel').value)}
+function render(){const b=curBook();if(!b){$('list').innerHTML='<p class="muted">বই নেই — + বই চাপুন</p>';return}
+ $('bookName').textContent=b.name;
+ const mine=entries.filter(e=>e.book_uuid===b.uuid&&!e.deleted);
+ const tin=mine.filter(e=>e.is_in).reduce((s,e)=>s+ +e.amount,0),tout=mine.filter(e=>!e.is_in).reduce((s,e)=>s+ +e.amount,0);
+ $('bal').textContent='৳ '+fmt(tin-tout);$('tin').textContent='▲ In '+fmt(tin);$('tout').textContent='▼ Out '+fmt(tout);
+ let bal=0;const balMap={};[...mine].sort((a,b2)=>a.date_millis-b2.date_millis).forEach(e=>{bal+=e.is_in?+e.amount:-e.amount;balMap[e.uuid]=bal});
+ const q=$('q').value.toLowerCase();
+ const shown=mine.filter(e=>!q||(e.remark+e.category+e.contact+e.amount).toLowerCase().includes(q))
+   .sort((a,b2)=>b2.date_millis-a.date_millis);
+ $('list').innerHTML=shown.map(e=>`<div class="entry" onclick="openEdit('${e.uuid}')">
+  <div style="flex:1"><b>${esc(e.remark||(e.is_in?'Cash In':'Cash Out'))}</b>
+  <div class="muted">${new Date(+e.date_millis).toLocaleString()} · ${esc(e.mode)}${e.category?' · '+esc(e.category):''}</div></div>
+  <div style="text-align:right"><span class="${e.is_in?'plus':'minus'}">${e.is_in?'+':'−'}${fmt(e.amount)}</span>
+  <div class="muted">Bal: ${fmt(balMap[e.uuid])}</div></div></div>`).join('')||'<p class="muted">কোনো এন্ট্রি নেই</p>'}
+async function addBook(){const name=prompt('বইয়ের নাম');if(!name)return;
+ books.push({uuid:uuid(),name,created_at:Date.now(),updated_at:Date.now(),deleted:0});await syncNow()}
+function openEdit(id,isIn){editing=id?entries.find(e=>e.uuid===id):null;editIsIn=editing?!!editing.is_in:isIn;
+ $('dlgTitle').textContent=(editing?'এন্ট্রি এডিট':editIsIn?'Cash In':'Cash Out');
+ $('fAmount').value=editing?editing.amount:'';$('fRemark').value=editing?.remark||'';
+ $('fCat').value=editing?.category||'';$('fContact').value=editing?.contact||'';$('fMode').value=editing?.mode||'Cash';
+ const d=new Date(editing?+editing.date_millis:Date.now());d.setMinutes(d.getMinutes()-d.getTimezoneOffset());
+ $('fDate').value=d.toISOString().slice(0,16);$('delBtn').style.display=editing?'block':'none';dlg.showModal()}
+async function saveEntry(){const amt=parseFloat($('fAmount').value);if(!(amt>0))return alert('টাকার পরিমাণ দিন');
+ const data={amount:amt,is_in:editIsIn?1:0,date_millis:new Date($('fDate').value).getTime(),
+  remark:$('fRemark').value.trim(),category:$('fCat').value.trim(),contact:$('fContact').value.trim(),
+  mode:$('fMode').value,entry_by:'Sojib Khan',updated_at:Date.now(),deleted:0};
+ if(editing)Object.assign(editing,data);else entries.push({uuid:uuid(),book_uuid:curBook().uuid,...data});
+ dlg.close();await syncNow()}
+async function deleteEntry(){if(editing){editing.deleted=1;editing.updated_at=Date.now()}dlg.close();await syncNow()}
+function parseCsv(text){const rows=[];let row=[],cur='',inQ=false;
+ for(let i=0;i<text.length;i++){const c=text[i];
+  if(inQ&&c=='"'&&text[i+1]=='"'){cur+='"';i++}else if(c=='"')inQ=!inQ;
+  else if(!inQ&&c==','){row.push(cur);cur=''}
+  else if(!inQ&&(c=='\n'||c=='\r')){if(c=='\r'&&text[i+1]=='\n')i++;row.push(cur);cur='';if(row.some(x=>x.trim()))rows.push(row);row=[]}
+  else cur+=c}
+ if(cur||row.length){row.push(cur);if(row.some(x=>x.trim()))rows.push(row)}return rows}
+async function importCsv(input){const f=input.files[0];if(!f||!curBook())return;
+ const rows=parseCsv((await f.text()).replace(/^\uFEFF/,''));
+ const body=rows.length&&/date/i.test(rows[0][0])?rows.slice(1):rows;let n=0;
+ for(const r of body){if(r.length<7)continue;const ci=parseFloat((r[5]||'').replace(/,/g,'')),co=parseFloat((r[6]||'').replace(/,/g,''));
+  const isIn=ci>0,amt=isIn?ci:co;if(!(amt>0))continue;
+  const d=new Date(r[0].trim()+' '+r[1].trim());
+  entries.push({uuid:uuid(),book_uuid:curBook().uuid,amount:amt,is_in:isIn?1:0,
+   date_millis:isNaN(d)?Date.now():d.getTime(),remark:r[2].trim(),category:'',contact:'',
+   mode:r[4].trim()||'Cash',entry_by:r[3].trim()||'Sojib Khan',updated_at:Date.now(),deleted:0});n++}
+ await syncNow();$('msg').textContent='রিস্টোর হয়েছে ✓ '+n+' টা এন্ট্রি';input.value=''}
+function exportCsv(){const b=curBook();if(!b)return;let bal=0;
+ const mine=entries.filter(e=>e.book_uuid===b.uuid&&!e.deleted).sort((a,b2)=>a.date_millis-b2.date_millis);
+ const q=s=>'"'+String(s??'').replace(/"/g,'""')+'"';
+ let out='"Date","Time","Remark","Entry by","Mode","Cash In","Cash Out","Balance"\n';
+ for(const e of mine){bal+=e.is_in?+e.amount:-e.amount;const d=new Date(+e.date_millis);
+  out+=[q(d.toLocaleDateString('en-GB',{day:'2-digit',month:'long',year:'numeric'})),
+   q(d.toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'}).toLowerCase()),
+   q(e.remark),q(e.entry_by),q(e.mode),e.is_in?e.amount:'',e.is_in?'':e.amount,bal].join(',')+'\n'}
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([out],{type:'text/csv'}));
+ a.download=b.name.replace(/ /g,'_')+'_CashBook.csv';a.click()}
+if(localStorage.getItem('cb_token')){$('token').value='';login()}
+</script></body></html>

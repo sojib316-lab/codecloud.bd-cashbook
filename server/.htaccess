@@ -1,0 +1,8 @@
+<IfModule mod_rewrite.c>
+RewriteEngine On
+RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+</IfModule>
+Options -Indexes
+<FilesMatch "\.(sql|md)$">
+  Require all denied
+</FilesMatch>
