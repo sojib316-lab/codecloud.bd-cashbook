@@ -1,0 +1,70 @@
+name: CodeCloud.BD Cashbook APK Builder
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Fetch Gradle wrapper jar
+        run: |
+          mkdir -p gradle/wrapper
+          curl -L -o gradle/wrapper/gradle-wrapper.jar "https://raw.githubusercontent.com/gradle/gradle/v9.3.1/gradle/wrapper/gradle-wrapper.jar"
+          ls -lh gradle/wrapper
+
+      - name: Locate Android SDK Manager
+        run: |
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | head -n 1)
+          if [ -z "$SDKMANAGER" ]; then echo "sdkmanager not found"; exit 1; fi
+          echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
+
+      - name: Accept Android Licenses
+        run: yes | "$SDKMANAGER" --licenses || true
+
+      - name: Install Android SDK
+        run: |
+          "$SDKMANAGER" "platforms;android-36"
+          "$SDKMANAGER" "build-tools;36.0.0"
+
+      - name: Build debug APK
+        env:
+          VERSION_CODE: ${{ github.run_number }}
+        run: |
+          export VERSION_CODE=$((VERSION_CODE + 100))
+          chmod +x gradlew
+          ./gradlew :app:assembleDebug --stacktrace
+
+      - name: Rename APK
+        run: cp app/build/outputs/apk/debug/app-debug.apk CodeCloudBDCashbook.apk
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CodeCloudBDCashbook-APK
+          path: CodeCloudBDCashbook.apk
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v1.0-build.${{ github.run_number }}"
+          gh release create "$TAG" CodeCloudBDCashbook.apk \
+            --title "CodeCloud.BD Cashbook $TAG" \
+            --notes "CodeCloud.BD Cashbook Android app (version 1.0, build ${{ github.run_number }}). Cashbook with premium navy/gold design, offline Room, CSV import/export and optional self-hosted sync. Debug-signed build for personal use (Android 8.0+)." \
+            --target "${{ github.sha }}"
